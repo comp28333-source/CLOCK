@@ -1,0 +1,67 @@
+name: Build Clock Widget APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Cordova globally
+        run: npm install -g cordova
+
+      - name: Restore persistent debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > ~/.android/debug.keystore
+          fi
+
+      - name: Create Cordova project and build Widget APK
+        run: |
+          cordova create my-app lol.blik.widget.clock ClockWidget
+          cd my-app
+          RUN_NUM=${{ github.run_number }}
+          VERSION_CODE=$((10000 + RUN_NUM))
+          sed -i "s/version=\"1.0.0\"/version=\"1.0.${RUN_NUM}\" android-versionCode=\"${VERSION_CODE}\"/" config.xml
+          cordova platform add android
+          cp ../index.html www/index.html
+          mkdir -p platforms/android/app/src/main/res/xml platforms/android/app/src/main/res/layout platforms/android/app/src/main/res/drawable platforms/android/app/src/main/java/lol/blik/widget/clock
+          cp ../widget_provider_info.xml platforms/android/app/src/main/res/xml/widget_provider_info.xml
+          cp ../widget_layout.xml platforms/android/app/src/main/res/layout/widget_layout.xml
+          cp ../widget_bg.xml platforms/android/app/src/main/res/drawable/widget_bg.xml
+          cp ../ClockWidgetProvider.java platforms/android/app/src/main/java/lol/blik/widget/clock/ClockWidgetProvider.java
+          mkdir -p res/screen/android
+          node -e 'require("fs").writeFileSync("res/screen/android/transparent.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=", "base64"));'
+          if [ -f "../icon.png" ]; then
+            cp ../icon.png icon.png
+            sed -i '/<\/widget>/i \    <icon src="icon.png" />' config.xml
+          fi
+          sed -i '/<\/widget>/i \    <preference name="SplashScreenDelay" value="0" />' config.xml
+          sed -i '/<\/widget>/i \    <platform name="android"><preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/screen/android/transparent.png" /><preference name="AndroidWindowSplashScreenBackground" value="#0d1117" /></platform>' config.xml
+          node -e 'const f="platforms/android/app/src/main/AndroidManifest.xml";let s=require("fs").readFileSync(f,"utf8");s=s.replace("</application>","<receiver android:name=\".ClockWidgetProvider\" android:exported=\"true\"><intent-filter><action android:name=\"android.appwidget.action.APPWIDGET_UPDATE\"/><action android:name=\"lol.blik.widget.clock.ACTION_WIDGET_CLOCK_UPDATE\"/><action android:name=\"android.intent.action.TIME_TICK\"/><action android:name=\"android.intent.action.TIME_SET\"/><action android:name=\"android.intent.action.TIMEZONE_CHANGED\"/></intent-filter><meta-data android:name=\"android.appwidget.provider\" android:resource=\"@xml/widget_provider_info\"/></receiver></application>");require("fs").writeFileSync(f,s);'
+          cordova build android
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clock-widget-apk
+          path: my-app/platforms/android/app/build/outputs/apk/debug/app-debug.apk
